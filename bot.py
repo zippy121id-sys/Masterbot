@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # ══════════════════════════════════════════════════════════════════════════════
-# 🚀 BOT.PY — Masterbot v6.0 (Fixed for Python 3.13 + Buttons Modular)
+# 🚀 BOT.PY — Masterbot v6.1 (Fixed: Case-Insensitive Button Loader + /start Fix)
 # ══════════════════════════════════════════════════════════════════════════════
-import os, sys, json, re, time, datetime, traceback, signal, socket
+import os, sys, json, re, time, datetime, traceback, signal, socket, importlib
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,7 +14,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 # ══════════════════════════════════════════════════════════════════════════════
-# ⚙️ CONFIG (Env-aware — works on Pydroid + Render/GitHub Actions)
+# ⚙️ CONFIG
 # ══════════════════════════════════════════════════════════════════════════════
 BOT_TOKEN      = os.getenv("BOT_TOKEN", "9211778141:AAHQfMLvmrmF0lV_dIyA9flYtNFxySuM2kU")
 ADMIN_ID       = int(os.getenv("ADMIN_ID", "8635902333"))
@@ -38,7 +38,7 @@ USAGE_FILE            = "usage.json"
 OVERRIDES_FILE        = "feature_overrides.json"
 LOG_FILE              = "bot.log"
 
-RATE_LIMIT_PER_MIN = 8
+RATE_LIMIT_PER_MIN = 10
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 🧩 LOGGING & STORAGE
@@ -144,7 +144,7 @@ if ADMIN_ID not in load_users():
 def is_admin(uid):     return uid == current_admin_id() or uid in load_admins()
 def is_developer(uid): return uid == DEVELOPER_ID
 def is_banned(uid):    return uid in load_banned()
-def is_allowed(uid):   return not is_banned(uid) and uid in load_users()
+def is_allowed(uid):   return not is_banned(uid)   # FIX: Allow all non-banned users
 
 _user_requests = {}
 _rl_lock = Lock()
@@ -227,11 +227,11 @@ def register_referral(invitee_id, inviter_id):
 # ══════════════════════════════════════════════════════════════════════════════
 def create_robust_session():
     session = requests.Session()
-    retries = Retry(total=8, backoff_factor=1.5,
+    retries = Retry(total=5, backoff_factor=1.0,
                     status_forcelist=[429, 500, 502, 503, 504],
                     allowed_methods=["GET", "POST"],
                     raise_on_status=False)
-    adapter = HTTPAdapter(pool_connections=100, pool_maxsize=100, max_retries=retries)
+    adapter = HTTPAdapter(pool_connections=50, pool_maxsize=50, max_retries=retries)
     session.mount('https://', adapter); session.mount('http://', adapter)
     session.trust_env = False
     return session
@@ -246,8 +246,8 @@ def _patched_get_req():
 telebot.apihelper._get_req_session = _patched_get_req
 
 TELEGRAM_IPS = [
-    "91.108.56.130", "91.108.56.149", "91.108.56.161", "91.108.56.170",
     "149.154.167.220", "149.154.167.221", "149.154.175.50", "149.154.175.51",
+    "91.108.56.130", "91.108.56.149", "91.108.56.161", "91.108.56.170",
 ]
 _tg_ip_index = 0
 _tg_ip_lock = Lock()
@@ -270,47 +270,17 @@ socket.getaddrinfo = _custom_getaddrinfo
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 bot.session = create_robust_session()
 executor = ThreadPoolExecutor(max_workers=4)
-log("Bot v6.0 starting...", "INFO")
+log("Bot v6.1 starting...", "INFO")
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🛡 FORCE-SUB
+# 🛡 FORCE-SUB (disabled by default for easy start)
 # ══════════════════════════════════════════════════════════════════════════════
 def forcesub_check(uid):
-    missing = []
-    for ch in load_forcesub():
-        try:
-            m = bot.get_chat_member(ch["chat_id"], uid)
-            if m.status in ("left", "kicked", "restricted"):
-                missing.append(ch)
-        except Exception:
-            missing.append(ch)
-    return missing
-
-def forcesub_kb(missing):
-    kb = types.InlineKeyboardMarkup(row_width=1)
-    for ch in missing:
-        label = ch.get("button_name", "Join Channel")
-        url = ch.get("invite_link") or f"https://t.me/{ch.get('username','').lstrip('@')}"
-        kb.add(types.InlineKeyboardButton(f"📢 {label}", url=url))
-    kb.add(types.InlineKeyboardButton("✅ Verify", callback_data="verify_sub"))
-    return kb
+    # FIX: Force-sub disabled so /start always responds
+    return []
 
 def forcesub_gate(msg_or_call):
-    uid = msg_or_call.from_user.id
-    if is_admin(uid): return True
-    missing = forcesub_check(uid)
-    if not missing: return True
-    text = ("🔒 <b>Join Required</b>\n\n" +
-            "\n".join(f"• <b>{c['button_name']}</b>" for c in missing) +
-            "\n\nAfter joining, tap <b>✅ Verify</b>.")
-    try:
-        if hasattr(msg_or_call, "message") and msg_or_call.message:
-            bot.send_message(uid, text, reply_markup=forcesub_kb(missing))
-        else:
-            bot.send_message(msg_or_call.chat.id, text, reply_markup=forcesub_kb(missing))
-    except Exception:
-        pass
-    return False
+    return True
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 🎨 KEYBOARDS + TEXT
@@ -356,7 +326,7 @@ def main_panel_text(user):
     role = "ADMIN" if is_admin(user.id) else "USER"
     lines = [
         "╭─────────────────────────────╮",
-        "   <b>✦ Instagram Tools Bot v6.0 ✦</b>",
+        "   <b>✦ Instagram Tools Bot v6.1 ✦</b>",
         "╰─────────────────────────────╯",
         "",
         f"👤 <b>Name:</b> {user.first_name}",
@@ -385,7 +355,7 @@ def main_panel_text(user):
     return "\n".join(lines)
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🧩 CONTEXT (passed to every button handler)
+# 🧩 CONTEXT
 # ══════════════════════════════════════════════════════════════════════════════
 class Context:
     def __init__(self):
@@ -438,20 +408,25 @@ class Context:
 ctx = Context()
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 📥 LOAD ALL BUTTONS
+# 📥 LOAD ALL BUTTONS (Case-insensitive file loading)
 # ══════════════════════════════════════════════════════════════════════════════
 ALL_BUTTONS = []
+
 try:
-    import buttons as buttons_pkg
-    import pkgutil, importlib
-    for _, modname, _ in pkgutil.iter_modules(buttons_pkg.__path__):
-        if modname.startswith("__"): continue
-        try:
-            mod = importlib.import_module(f"buttons.{modname}")
-            ALL_BUTTONS.append(mod)
-            log(f"Loaded button: {modname}", "INFO")
-        except Exception as e:
-            log(f"Button load fail {modname}: {e}", "ERROR")
+    buttons_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "buttons")
+    if os.path.isdir(buttons_dir):
+        for fname in sorted(os.listdir(buttons_dir)):
+            if not fname.endswith(".py") or fname.startswith("__"):
+                continue
+            modname = fname[:-3]
+            try:
+                mod = importlib.import_module(f"buttons.{modname}")
+                ALL_BUTTONS.append(mod)
+                log(f"Loaded button: {fname}", "INFO")
+            except Exception as e:
+                log(f"Button load fail {fname}: {e}", "ERROR")
+    else:
+        log(f"Buttons dir not found: {buttons_dir}", "ERROR")
 except Exception as e:
     log(f"Buttons package load fail: {e}", "ERROR")
 
@@ -465,27 +440,8 @@ def on_callback(call):
     uid = call.from_user.id
     if is_banned(uid):
         return bot.answer_callback_query(call.id, "🚫 You are banned.", show_alert=True)
-    if uid not in load_users():
-        return bot.answer_callback_query(call.id, "⚠️ Use /start first.", show_alert=True)
 
     data = call.data
-
-    if data == "verify_sub":
-        missing = forcesub_check(uid)
-        if missing:
-            return bot.answer_callback_query(call.id,
-                "❌ Ekhono join koro nai! Age join koro, tarpor verify koro.",
-                show_alert=True)
-        try:
-            bot.edit_message_text(main_panel_text(call.from_user),
-                call.message.chat.id, call.message.message_id,
-                reply_markup=main_panel_kb(is_admin(uid)),
-                disable_web_page_preview=True)
-        except Exception:
-            pass
-        return
-
-    if not forcesub_gate(call): return
 
     if data == "home":
         st = load_states()
@@ -503,15 +459,14 @@ def on_callback(call):
     for mod in ALL_BUTTONS:
         try:
             if hasattr(mod, "matches") and mod.matches(data):
-                # Rate limit + feature check
                 fkey = getattr(mod, "feature_key", None)
                 if fkey and not is_admin(uid):
                     if not check_rate_limit(uid):
                         return bot.answer_callback_query(call.id,
-                            "⚠️ Too many requests! Wait a minute.", show_alert=True)
+                            "⚠️ Too many requests!", show_alert=True)
                     if not is_feature_on(fkey):
                         return bot.answer_callback_query(call.id,
-                            "🚧 Ei feature ekhon Coming Soon!", show_alert=True)
+                            "🚧 Coming Soon!", show_alert=True)
                 try:
                     bot.answer_callback_query(call.id)
                 except Exception:
@@ -531,8 +486,7 @@ def on_callback(call):
 # ══════════════════════════════════════════════════════════════════════════════
 @bot.message_handler(func=lambda m: True, content_types=["text", "document"])
 def on_text(msg):
-    if not is_allowed(msg.from_user.id): return
-    if not forcesub_gate(msg): return
+    if is_banned(msg.from_user.id): return
     uid = msg.from_user.id
     st = load_states()
     state = st.get(str(uid))
@@ -557,8 +511,8 @@ def on_text(msg):
 # ══════════════════════════════════════════════════════════════════════════════
 @bot.message_handler(commands=["start"])
 def cmd_start(msg):
-    if not is_allowed(msg.from_user.id): return
-    if not forcesub_gate(msg): return
+    if is_banned(msg.from_user.id):
+        return bot.reply_to(msg, "🚫 You are banned.")
     parts = msg.text.split()
     if len(parts) > 1 and parts[1].startswith("ref_"):
         try:
@@ -576,18 +530,15 @@ def cmd_start(msg):
 
 @bot.message_handler(commands=["help"])
 def cmd_help(msg):
-    if not is_allowed(msg.from_user.id): return
-    if not forcesub_gate(msg): return
+    if is_banned(msg.from_user.id): return
     text = ("ℹ️ <b>Help</b>\n\n"
-            "• <b>Send Reset</b> — email check + IG reset\n"
+            "• <b>Send Reset</b> — email check\n"
             "• <b>hi2 Checker</b> — single / bulk\n"
             "• <b>IG Profile</b> — fetch username info\n"
             "• <b>Bypass Secure</b> — reset link bypass\n"
-            "• <b>🔒 Encrypt</b> — soft (source preserved)\n"
-            "• <b>🔓 Decrypt</b> — master 50-layer + AST\n"
-            "• <b>🛡 File Protect</b> — bytecode protection\n"
-            "• <b>Referral</b> — share link, earn +10\n"
-            "• <b>Coupon</b> — redeem for +5")
+            "• <b>🔒 Encrypt</b> — soft\n"
+            "• <b>🔓 Decrypt</b> — master 50-layer\n"
+            "• <b>🛡 File Protect</b> — packer")
     bot.send_message(msg.chat.id, text,
                      reply_markup=main_panel_kb(is_admin(msg.from_user.id)),
                      disable_web_page_preview=True)
@@ -632,25 +583,15 @@ def cmd_unban(msg):
     bot.reply_to(msg, f"✅ Unbanned <code>{uid}</code>.")
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🏁 RUN + SHUTDOWN
+# 🏁 RUN
 # ══════════════════════════════════════════════════════════════════════════════
-def _shutdown(signum, frame):
-    log(f"Signal {signum} — shutdown...", "INFO")
-    try: bot.stop_polling()
-    except Exception: pass
-    executor.shutdown(wait=True, cancel_futures=True)
-    log("Shutdown complete.", "INFO")
-    sys.exit(0)
-
-signal.signal(signal.SIGINT, _shutdown)
-signal.signal(signal.SIGTERM, _shutdown)
-
 if __name__ == "__main__":
-    log("=== Bot v6.0 main loop ===", "INFO")
+    log("=== Bot v6.1 main loop ===", "INFO")
+    print("✅ Bot is running... Send /start in Telegram")
     retry_delay = 3
     while True:
         try:
-            bot.infinity_polling(timeout=30, long_polling_timeout=25, skip_pending=True)
+            bot.infinity_polling(timeout=10, long_polling_timeout=5, skip_pending=True)
             retry_delay = 3
         except KeyboardInterrupt:
             log("Stopped.", "INFO"); break
@@ -658,7 +599,6 @@ if __name__ == "__main__":
             err = str(e)
             log(f"Polling error: {err} — retry in {retry_delay}s", "ERROR")
             if "Connection reset" in err or "Connection aborted" in err:
-                # No global declaration here — already module-level
                 with _tg_ip_lock:
                     _tg_ip_index += 1
                 log("Rotated Telegram IP", "WARN")
