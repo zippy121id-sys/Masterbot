@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # ══════════════════════════════════════════════════════════════════════════════
-# 🚀 BOT.PY — Main Engine (Telegram bot runner + dispatcher)
+# 🚀 BOT.PY — Masterbot v6.0 (Fixed for Python 3.13 + Buttons Modular)
 # ══════════════════════════════════════════════════════════════════════════════
 import os, sys, json, re, time, datetime, traceback, signal, socket
 from threading import Lock
@@ -13,18 +13,15 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-# Import buttons package (auto-loads all button modules)
-from buttons import get_all_buttons, get_handler_for_state
-
 # ══════════════════════════════════════════════════════════════════════════════
-# ⚙️ CONFIG
+# ⚙️ CONFIG (Env-aware — works on Pydroid + Render/GitHub Actions)
 # ══════════════════════════════════════════════════════════════════════════════
-BOT_TOKEN      = "9211778141:AAHQfMLvmrmF0lV_dIyA9flYtNFxySuM2kU"
-ADMIN_ID       = 8635902333
-DEVELOPER_ID   = 8635902333
-DEVELOPER_NAME = "Ayush"
+BOT_TOKEN      = os.getenv("BOT_TOKEN", "9211778141:AAHQfMLvmrmF0lV_dIyA9flYtNFxySuM2kU")
+ADMIN_ID       = int(os.getenv("ADMIN_ID", "8635902333"))
+DEVELOPER_ID   = int(os.getenv("DEVELOPER_ID", "8635902333"))
+DEVELOPER_NAME = os.getenv("DEVELOPER_NAME", "Ayush")
 
-# ─── File paths ───
+# File paths
 USERS_FILE            = "users.json"
 ADMINS_FILE           = "admins.json"
 BANNED_FILE           = "banned.json"
@@ -41,11 +38,10 @@ USAGE_FILE            = "usage.json"
 OVERRIDES_FILE        = "feature_overrides.json"
 LOG_FILE              = "bot.log"
 
-# ─── Constants ───
 RATE_LIMIT_PER_MIN = 8
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🧩 SHARED UTILITIES (used by buttons modules)
+# 🧩 LOGGING & STORAGE
 # ══════════════════════════════════════════════════════════════════════════════
 _file_lock = Lock()
 _cache = {}
@@ -100,7 +96,6 @@ def _save(path, obj, invalidate=True):
         except Exception as e:
             log(f"save fail {path}: {e}", "ERROR")
 
-# ─── Storage helpers ───
 def load_users():        return set(_load(USERS_FILE, [ADMIN_ID]))
 def save_users(s):       _save(USERS_FILE, sorted(s))
 def load_admins():       return set(_load(ADMINS_FILE, []))
@@ -140,12 +135,17 @@ def save_config(c): _save(CONFIG_FILE, c)
 def current_admin_id(): return int(get_config().get("admin_id", ADMIN_ID))
 def set_admin_id(new_id): c = get_config(); c["admin_id"] = int(new_id); save_config(c)
 
-# ─── Access ───
+if ADMIN_ID not in load_users():
+    u = load_users(); u.add(ADMIN_ID); save_users(u)
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 🔐 ACCESS & CREDITS
+# ══════════════════════════════════════════════════════════════════════════════
 def is_admin(uid):     return uid == current_admin_id() or uid in load_admins()
+def is_developer(uid): return uid == DEVELOPER_ID
 def is_banned(uid):    return uid in load_banned()
 def is_allowed(uid):   return not is_banned(uid) and uid in load_users()
 
-# ─── Rate limit ───
 _user_requests = {}
 _rl_lock = Lock()
 def check_rate_limit(uid, max_per_min=RATE_LIMIT_PER_MIN):
@@ -160,12 +160,10 @@ def check_rate_limit(uid, max_per_min=RATE_LIMIT_PER_MIN):
         _user_requests[uid] = times
     return True
 
-# ─── Feature toggle ───
 def is_feature_on(key): return bool(load_features().get(key, True))
 def set_feature(key, on):
     f = load_features(); f[key] = bool(on); save_features(f)
 
-# ─── Credits ───
 def get_limit(feature_key): return int(load_limits().get(feature_key, 20))
 def set_limit(feature_key, value):
     l = load_limits(); l[feature_key] = int(value); save_limits(l)
@@ -196,7 +194,6 @@ def use_credit(uid, feature_key, cost=1):
     u = load_usage(); u[str(uid)] = rec; save_usage(u)
     return True
 
-# ─── Referral / Coupon ───
 def get_referral_credit(uid): return int(load_referrals().get(str(uid), 0))
 def add_referral_credit(uid, amt=10):
     d = load_referrals(); d[str(uid)] = d.get(str(uid), 0) + amt; save_referrals(d)
@@ -213,6 +210,7 @@ def consume_coupon_credit(uid, amt=5):
     if cur <= 0: return 0
     take = min(cur, amt); d[str(uid)] = cur - take; save_coupons(d)
     return take
+
 def register_referral(invitee_id, inviter_id):
     if invitee_id == inviter_id or not inviter_id: return False
     if is_admin(inviter_id): return False
@@ -225,7 +223,7 @@ def register_referral(invitee_id, inviter_id):
     return True
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🌐 NETWORK + BOT INIT
+# 🌐 NETWORK + IP ROTATION
 # ══════════════════════════════════════════════════════════════════════════════
 def create_robust_session():
     session = requests.Session()
@@ -254,23 +252,28 @@ TELEGRAM_IPS = [
 _tg_ip_index = 0
 _tg_ip_lock = Lock()
 _orig_getaddrinfo = socket.getaddrinfo
+
 def _custom_getaddrinfo(host, port, *args, **kwargs):
-    global _tg_ip_index
     if host == 'api.telegram.org':
         with _tg_ip_lock:
+            global _tg_ip_index
             ip = TELEGRAM_IPS[_tg_ip_index % len(TELEGRAM_IPS)]
             _tg_ip_index += 1
         return _orig_getaddrinfo(ip, port, *args, **kwargs)
     return _orig_getaddrinfo(host, port, *args, **kwargs)
+
 socket.getaddrinfo = _custom_getaddrinfo
 
+# ══════════════════════════════════════════════════════════════════════════════
+# 🤖 BOT INIT
+# ══════════════════════════════════════════════════════════════════════════════
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 bot.session = create_robust_session()
 executor = ThreadPoolExecutor(max_workers=4)
-log("Bot v6.0 modular starting...", "INFO")
+log("Bot v6.0 starting...", "INFO")
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🛡 FORCE-SUB GATE
+# 🛡 FORCE-SUB
 # ══════════════════════════════════════════════════════════════════════════════
 def forcesub_check(uid):
     missing = []
@@ -304,14 +307,13 @@ def forcesub_gate(msg_or_call):
         if hasattr(msg_or_call, "message") and msg_or_call.message:
             bot.send_message(uid, text, reply_markup=forcesub_kb(missing))
         else:
-            bot.send_message(msg_or_call.chat.id, text,
-                             reply_markup=forcesub_kb(missing))
+            bot.send_message(msg_or_call.chat.id, text, reply_markup=forcesub_kb(missing))
     except Exception:
         pass
     return False
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🎨 MAIN PANEL KEYBOARD + TEXT
+# 🎨 KEYBOARDS + TEXT
 # ══════════════════════════════════════════════════════════════════════════════
 FEATURE_LABELS = {
     "check": "Send Reset", "mystats": "My Stats", "hi2": "hi2 Checker",
@@ -383,13 +385,13 @@ def main_panel_text(user):
     return "\n".join(lines)
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 🧩 CONTEXT OBJECT (passed to every button handler)
+# 🧩 CONTEXT (passed to every button handler)
 # ══════════════════════════════════════════════════════════════════════════════
 class Context:
-    """Shared context passed to all button handlers."""
     def __init__(self):
         self.bot = bot
         self.executor = executor
+        self.types = types
         self.is_admin = is_admin
         self.is_allowed = is_allowed
         self.is_banned = is_banned
@@ -409,6 +411,8 @@ class Context:
         self.set_admin_id = set_admin_id
         self.is_feature_on = is_feature_on
         self.set_feature = set_feature
+        self.load_features = load_features
+        self.load_limits = load_limits
         self.get_limit = get_limit
         self.set_limit = set_limit
         self.get_remaining = get_remaining
@@ -436,8 +440,22 @@ ctx = Context()
 # ══════════════════════════════════════════════════════════════════════════════
 # 📥 LOAD ALL BUTTONS
 # ══════════════════════════════════════════════════════════════════════════════
-ALL_BUTTONS = get_all_buttons()
-log(f"Loaded {len(ALL_BUTTONS)} button modules", "INFO")
+ALL_BUTTONS = []
+try:
+    import buttons as buttons_pkg
+    import pkgutil, importlib
+    for _, modname, _ in pkgutil.iter_modules(buttons_pkg.__path__):
+        if modname.startswith("__"): continue
+        try:
+            mod = importlib.import_module(f"buttons.{modname}")
+            ALL_BUTTONS.append(mod)
+            log(f"Loaded button: {modname}", "INFO")
+        except Exception as e:
+            log(f"Button load fail {modname}: {e}", "ERROR")
+except Exception as e:
+    log(f"Buttons package load fail: {e}", "ERROR")
+
+log(f"Total {len(ALL_BUTTONS)} button modules loaded", "INFO")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 🔀 CALLBACK DISPATCHER
@@ -452,25 +470,23 @@ def on_callback(call):
 
     data = call.data
 
-    # Special: verify_sub
     if data == "verify_sub":
         missing = forcesub_check(uid)
         if missing:
-            return bot.answer_callback_query(
-                call.id, "❌ Ekhono join koro nai! Age join koro, tarpor verify koro.",
+            return bot.answer_callback_query(call.id,
+                "❌ Ekhono join koro nai! Age join koro, tarpor verify koro.",
                 show_alert=True)
         try:
             bot.edit_message_text(main_panel_text(call.from_user),
-                                  call.message.chat.id, call.message.message_id,
-                                  reply_markup=main_panel_kb(is_admin(uid)),
-                                  disable_web_page_preview=True)
+                call.message.chat.id, call.message.message_id,
+                reply_markup=main_panel_kb(is_admin(uid)),
+                disable_web_page_preview=True)
         except Exception:
             pass
         return
 
     if not forcesub_gate(call): return
 
-    # Special: home
     if data == "home":
         st = load_states()
         for k in list(st.keys()):
@@ -478,34 +494,36 @@ def on_callback(call):
                 st.pop(k, None)
         save_states(st)
         bot.edit_message_text(main_panel_text(call.from_user),
-                              call.message.chat.id, call.message.message_id,
-                              reply_markup=main_panel_kb(is_admin(uid)),
-                              disable_web_page_preview=True)
+            call.message.chat.id, call.message.message_id,
+            reply_markup=main_panel_kb(is_admin(uid)),
+            disable_web_page_preview=True)
         return
 
     # Dispatch to button handlers
     for mod in ALL_BUTTONS:
-        if mod.matches(data):
-            # Rate limit check
-            if mod.feature_key and not is_admin(uid):
-                if not check_rate_limit(uid):
-                    return bot.answer_callback_query(call.id,
-                        "⚠️ Too many requests! Wait a minute.", show_alert=True)
-                if mod.feature_key and not is_feature_on(mod.feature_key):
-                    return bot.answer_callback_query(call.id,
-                        "🚧 Ei feature ekhon Coming Soon!", show_alert=True)
-            try:
-                bot.answer_callback_query(call.id)
-            except Exception:
-                pass
-            try:
-                mod.handle_button(call, ctx)
-            except Exception as e:
-                log_exc(f"button {mod.button_id}:")
-                bot.send_message(call.message.chat.id, f"❌ Error: {str(e)[:200]}")
+        try:
+            if hasattr(mod, "matches") and mod.matches(data):
+                # Rate limit + feature check
+                fkey = getattr(mod, "feature_key", None)
+                if fkey and not is_admin(uid):
+                    if not check_rate_limit(uid):
+                        return bot.answer_callback_query(call.id,
+                            "⚠️ Too many requests! Wait a minute.", show_alert=True)
+                    if not is_feature_on(fkey):
+                        return bot.answer_callback_query(call.id,
+                            "🚧 Ei feature ekhon Coming Soon!", show_alert=True)
+                try:
+                    bot.answer_callback_query(call.id)
+                except Exception:
+                    pass
+                if hasattr(mod, "handle_button"):
+                    mod.handle_button(call, ctx)
+                return
+        except Exception as e:
+            log_exc(f"button dispatch {getattr(mod, '__name__', '?')}:")
+            bot.send_message(call.message.chat.id, f"❌ Error: {str(e)[:200]}")
             return
 
-    # Fallback
     bot.answer_callback_query(call.id, "❓ Unknown button", show_alert=True)
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -519,19 +537,18 @@ def on_text(msg):
     st = load_states()
     state = st.get(str(uid))
 
-    # Find handler for current state
     if state:
         for mod in ALL_BUTTONS:
-            if mod.handles_state(state):
-                try:
-                    mod.handle_input(msg, ctx, state)
+            try:
+                if hasattr(mod, "handles_state") and mod.handles_state(state):
+                    if hasattr(mod, "handle_input"):
+                        mod.handle_input(msg, ctx, state)
                     return
-                except Exception as e:
-                    log_exc(f"button {mod.button_id} input:")
-                    bot.send_message(msg.chat.id, f"❌ Error: {str(e)[:200]}")
-                    return
+            except Exception as e:
+                log_exc(f"button input {getattr(mod, '__name__', '?')}:")
+                bot.send_message(msg.chat.id, f"❌ Error: {str(e)[:200]}")
+                return
 
-    # No state match → main menu hint
     bot.reply_to(msg, "Use /start to open the menu.",
                  reply_markup=main_panel_kb(is_admin(uid)))
 
@@ -557,6 +574,24 @@ def cmd_start(msg):
                      reply_markup=main_panel_kb(is_admin(msg.from_user.id)),
                      disable_web_page_preview=True)
 
+@bot.message_handler(commands=["help"])
+def cmd_help(msg):
+    if not is_allowed(msg.from_user.id): return
+    if not forcesub_gate(msg): return
+    text = ("ℹ️ <b>Help</b>\n\n"
+            "• <b>Send Reset</b> — email check + IG reset\n"
+            "• <b>hi2 Checker</b> — single / bulk\n"
+            "• <b>IG Profile</b> — fetch username info\n"
+            "• <b>Bypass Secure</b> — reset link bypass\n"
+            "• <b>🔒 Encrypt</b> — soft (source preserved)\n"
+            "• <b>🔓 Decrypt</b> — master 50-layer + AST\n"
+            "• <b>🛡 File Protect</b> — bytecode protection\n"
+            "• <b>Referral</b> — share link, earn +10\n"
+            "• <b>Coupon</b> — redeem for +5")
+    bot.send_message(msg.chat.id, text,
+                     reply_markup=main_panel_kb(is_admin(msg.from_user.id)),
+                     disable_web_page_preview=True)
+
 @bot.message_handler(commands=["cancel"])
 def cmd_cancel(msg):
     st = load_states(); uid = str(msg.from_user.id)
@@ -564,19 +599,37 @@ def cmd_cancel(msg):
         if k == uid or k.startswith(f"ctx_{uid}"):
             st.pop(k, None)
     save_states(st)
-    bot.reply_to(msg, "❌ Cancelled.", reply_markup=main_panel_kb(is_admin(msg.from_user.id)))
+    bot.reply_to(msg, "❌ Cancelled.",
+                 reply_markup=main_panel_kb(is_admin(msg.from_user.id)))
 
 @bot.message_handler(commands=["panel"])
 def cmd_panel(msg):
     if not is_admin(msg.from_user.id): return
-    # Admin module loaded separately
     for mod in ALL_BUTTONS:
-        if mod.button_id == "admin":
-            bot.send_message(msg.chat.id, "Loading admin panel...")
-            # call admin's panel loader
+        if getattr(mod, "button_id", "") == "admin":
             if hasattr(mod, "open_panel"):
                 mod.open_panel(msg, ctx)
-            return
+                return
+    bot.send_message(msg.chat.id, "⚠️ Admin panel module not loaded.")
+
+@bot.message_handler(commands=["ban"])
+def cmd_ban(msg):
+    if not is_admin(msg.from_user.id): return
+    p = msg.text.split(maxsplit=1)
+    if len(p) < 2 or not p[1].isdigit(): return bot.reply_to(msg, "Usage: /ban 123")
+    uid = int(p[1])
+    if uid == current_admin_id(): return bot.reply_to(msg, "⚠️ Cannot ban admin.")
+    b = load_banned(); b.add(uid); save_banned(b)
+    bot.reply_to(msg, f"🚫 Banned <code>{uid}</code>.")
+
+@bot.message_handler(commands=["unban"])
+def cmd_unban(msg):
+    if not is_admin(msg.from_user.id): return
+    p = msg.text.split(maxsplit=1)
+    if len(p) < 2 or not p[1].isdigit(): return bot.reply_to(msg, "Usage: /unban 123")
+    uid = int(p[1])
+    b = load_banned(); b.discard(uid); save_banned(b)
+    bot.reply_to(msg, f"✅ Unbanned <code>{uid}</code>.")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 🏁 RUN + SHUTDOWN
@@ -605,7 +658,7 @@ if __name__ == "__main__":
             err = str(e)
             log(f"Polling error: {err} — retry in {retry_delay}s", "ERROR")
             if "Connection reset" in err or "Connection aborted" in err:
-                global _tg_ip_index
+                # No global declaration here — already module-level
                 with _tg_ip_lock:
                     _tg_ip_index += 1
                 log("Rotated Telegram IP", "WARN")
