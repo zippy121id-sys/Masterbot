@@ -16,7 +16,7 @@ from urllib3.util.retry import Retry
 # ══════════════════════════════════════════════════════════════════════════════
 # ⚙️ CONFIG
 # ══════════════════════════════════════════════════════════════════════════════
-BOT_TOKEN      = os.getenv("BOT_TOKEN", "8753004520:AAHs0TOBYyFLsVMncSQ4K8s_SLiuCN5qdCM")
+BOT_TOKEN      = os.getenv("BOT_TOKEN", "8753004520:AAGmV6FtDHz2YLPGo4IKK3IpD4loc6fEE0I")
 ADMIN_ID       = int(os.getenv("ADMIN_ID", "8635902333"))
 DEVELOPER_ID   = int(os.getenv("DEVELOPER_ID", "8635902333"))
 DEVELOPER_NAME = os.getenv("DEVELOPER_NAME", "Ayush")
